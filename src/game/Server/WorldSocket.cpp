@@ -127,21 +127,41 @@ void WorldSocket::SendPacket(const WorldPacket& pct)
     if (m_opcodeHistoryOut.size() > 50)
         m_opcodeHistoryOut.resize(30);
 
+    auto buffer = std::make_shared<std::vector<char>>(header.headerSize() + pct.size());
+    std::memcpy(buffer->data(), header.data(), header.headerSize());
     if (pct.size() > 0)
+        std::memcpy(buffer->data() + header.headerSize(), reinterpret_cast<const char*>(pct.contents()), pct.size());
+
+    m_writeQueue.push_back(buffer);
+    if (!m_writing)
     {
-        // allocate array for full message
-        std::shared_ptr<std::vector<char>> fullMessage = std::make_shared<std::vector<char>>(header.headerSize() + pct.size());
-        std::memcpy(fullMessage->data(), header.data(), header.headerSize()); // copy header
-        std::memcpy((fullMessage->data() + header.headerSize()), reinterpret_cast<const char*>(pct.contents()), pct.size()); // copy packet
-        auto self(shared_from_this());
-        Write(fullMessage->data(), fullMessage->size(), [self, fullMessage](const boost::system::error_code& /*error*/, std::size_t /*written*/) {});
+        m_writing = true;
+        FlushWriteQueue();
     }
-    else
+}
+
+void WorldSocket::FlushWriteQueue()
+{
+    // Must be called while holding m_worldSocketMutex.
+    if (m_writeQueue.empty())
     {
-        std::shared_ptr<ServerPktHeader> sharedHeader = std::make_shared<ServerPktHeader>(header);
-        auto self(shared_from_this());
-        Write(sharedHeader->data(), sharedHeader->headerSize(), [self, sharedHeader](const boost::system::error_code& /*error*/, std::size_t /*written*/) {});
+        m_writing = false;
+        return;
     }
+
+    auto buffer = m_writeQueue.front();
+    auto self(shared_from_this());
+    Write(buffer->data(), buffer->size(), [self, buffer](const boost::system::error_code& error, std::size_t /*written*/)
+    {
+        if (error)
+        {
+            self->Close();
+            return;
+        }
+        std::lock_guard<std::mutex> guard(self->m_worldSocketMutex);
+        self->m_writeQueue.pop_front();
+        self->FlushWriteQueue();
+    });
 }
 
 bool WorldSocket::OnOpen()

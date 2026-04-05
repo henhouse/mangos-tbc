@@ -118,7 +118,12 @@ class WorldSocket : public MaNGOS::AsyncSocket<WorldSocket>
         /// Called by ProcessIncoming() on CMSG_PING.
         bool HandlePing(WorldPacket& recvPacket);
 
+        /// Sends the next buffer in m_writeQueue. Must be called under m_worldSocketMutex.
+        void FlushWriteQueue();
+
         std::mutex m_worldSocketMutex;
+        std::deque<std::shared_ptr<std::vector<char>>> m_writeQueue;
+        bool m_writing = false;
 
         std::deque<uint32> m_opcodeHistoryOut;
         std::deque<uint32> m_opcodeHistoryInc;
